@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Antigravity 共创助手</title>
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js" type="text/javascript"></script>
+  <link rel="stylesheet" href="taskpane.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- 顶部状态与控制栏 -->
+    <header class="topbar">
+      <div class="status-group" title="本地桥接服务状态">
+        <span id="statusDot" class="status-dot connecting"></span>
+        <span id="statusText" class="status-text">连接中…</span>
+      </div>
+      <div class="topbar-actions">
+        <select id="effortSelect" class="select-sm" title="思考深度">
+          <option value="low" selected>快捷</option>
+          <option value="medium">均衡</option>
+          <option value="high">深度</option>
+        </select>
+        <button id="newChatBtn" class="btn-ghost btn-sm" type="button" title="开启新的共创对话">新对话</button>
+      </div>
+    </header>
+
+    <!-- 非 Word 环境提示条 -->
+    <div id="browserNotice" class="notice-banner hidden">
+      当前为浏览器预览模式：可手动编辑下方“选中文本”测试对话，在 Word 中打开时将自动读取文档选区并写回。
+    </div>
+
+    <!-- 对话续接与桌面端工作区背景引用 -->
+    <section class="card context-card">
+      <div class="conv-row">
+        <label class="conv-label" for="wordConvSelect">共创对话</label>
+        <select id="wordConvSelect" class="select-flex" title="选择或切换历史 Word 共创对话">
+          <option value="">+ 新建共创对话</option>
+        </select>
+        <button id="renameConvBtn" class="btn-secondary btn-xs" type="button" title="给当前对话命名">命名</button>
+        <button id="refreshConvsBtn" class="btn-ghost btn-xs" type="button" title="刷新对话列表">刷新</button>
+      </div>
+      <div class="conv-row">
+        <label class="conv-label" for="desktopConvSelect">桌面背景</label>
+        <select id="desktopConvSelect" class="select-flex" title="只读引用 Antigravity 桌面端工作区对话作为背景">
+          <option value="">不引用（仅当前选区）</option>
+        </select>
+      </div>
+      <div id="desktopSyncRow" class="desktop-sync-row hidden">
+        <span id="desktopSyncStatus" class="muted">已关联桌面端背景，下次发送自动带入</span>
+        <button id="resyncDesktopBtn" class="btn-ghost btn-xs" type="button">重新同步</button>
+      </div>
+    </section>
+
+    <!-- 选区预览与隐私控制 -->
+    <section class="card">
+      <div class="card-header">
+        <span class="card-title">当前选中内容 <small id="selectionCount" class="muted">0 字</small></span>
+        <button id="readSelectionBtn" class="btn-secondary btn-xs" type="button">读取选区</button>
+      </div>
+      <textarea
+        id="selectionText"
+        class="selection-box"
+        rows="4"
+        placeholder="在 Word 中选中一句话或一段文字，点击“读取选区”…"
+      ></textarea>
+      <div class="privacy-row">
+        <label class="checkbox-label" title="默认仅发送上方选区内容，保护未公开手稿隐私">
+          <input id="includeContextCheckbox" type="checkbox" />
+          <span>附带全文上下文（默认关闭）</span>
+        </label>
+      </div>
+    </section>
+
+    <!-- 折叠高级选项 -->
+    <details class="advanced-panel">
+      <summary>高级设置（本地参考资料目录）</summary>
+      <div class="advanced-body">
+        <label for="refDirInput" class="field-label">本地参考资料目录（默认不挂载，仅需要时填写绝对路径）</label>
+        <input
+          id="refDirInput"
+          class="input-text"
+          type="text"
+          placeholder="例如：/Users/<your-name>/Documents/paper-refs"
+        />
+      </div>
+    </details>
+
+    <!-- 快捷指令 -->
+    <section class="quick-actions" aria-label="快捷指令">
+      <button class="chip-btn" type="button" data-prompt="请进行学术润色：提升表达的准确性、流畅度与学术严谨性，保留原意。">学术润色</button>
+      <button class="chip-btn" type="button" data-prompt="请精简压缩：删除冗余词汇，使表述更紧凑有力。">精简压缩</button>
+      <button class="chip-btn" type="button" data-prompt="请进行逻辑挑刺：指出这句话在论证逻辑、因果关系或表述严密性上的漏洞，并给出改进建议（无需直接改写也可，若能改进请附示例）。">逻辑挑刺</button>
+      <button class="chip-btn" type="button" data-prompt="请扩写充实：补充必要的过渡与细节阐释，使论证更饱满。">扩写充实</button>
+      <button class="chip-btn" type="button" data-prompt="请进行中英互译（中文译为地道学术英文，英文译为地道中文）。">中英互译</button>
+    </section>
+
+    <!-- 指令输入区 -->
+    <section class="composer">
+      <textarea
+        id="instructionInput"
+        class="instruction-box"
+        rows="3"
+        placeholder="输入你的修改要求（Cmd/Ctrl + Enter 发送）…"
+      ></textarea>
+      <div class="composer-footer">
+        <span id="sessionBadge" class="muted session-badge">新会话</span>
+        <button id="sendBtn" class="btn-primary" type="button">发送</button>
+      </div>
+    </section>
+
+    <!-- 流式回复与写回区 -->
+    <section id="resultSection" class="result-section hidden">
+      <!-- 已解析的改写文本 -->
+      <div id="revisedCard" class="card revised-card hidden">
+        <div class="card-header">
+          <span class="card-title accent-title">建议改写</span>
+        </div>
+        <div id="revisedBody" class="result-text"></div>
+        <div class="writeback-actions">
+          <button id="trackReplaceBtn" class="btn-primary btn-sm" type="button" title="开启修订模式后替换选区">修订替换</button>
+          <button id="commentBtn" class="btn-secondary btn-sm" type="button" title="保留原文，将建议插入右侧批注">插入批注</button>
+          <button id="directReplaceBtn" class="btn-secondary btn-sm" type="button" title="直接替换选中文本">直接替换</button>
+          <button id="copyRevisedBtn" class="btn-ghost btn-sm" type="button">复制</button>
+        </div>
+      </div>
+
+      <!-- 修改说明或纯建议 -->
+      <div id="explanationCard" class="card explanation-card hidden">
+        <div class="card-header">
+          <span class="card-title">修改说明 / 建议</span>
+        </div>
+        <div id="explanationBody" class="result-text muted-text"></div>
+        <div id="fallbackActions" class="writeback-actions hidden">
+          <button id="commentOnlyBtn" class="btn-secondary btn-sm" type="button">插入批注</button>
+          <button id="copyExplanationBtn" class="btn-ghost btn-sm" type="button">复制</button>
+        </div>
+      </div>
+
+      <!-- 原始流式输出预览（解析标签前过渡显示） -->
+      <div id="streamingCard" class="card hidden">
+        <div class="card-header">
+          <span class="card-title">Antigravity 思考与输出中…</span>
+        </div>
+        <div id="streamingBody" class="result-text"></div>
+      </div>
+    </section>
+
+    <!-- 操作反馈提示 -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  </div>
+
+  <script src="taskpane.js"></script>
+</body>
+</html>

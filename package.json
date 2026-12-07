@@ -1,0 +1,16 @@
+{
+  "name": "word-antigravity-addin",
+  "version": "1.0.0",
+  "description": "macOS Microsoft Word Office.js add-in bridging local Antigravity CLI (agy) for private, track-changes co-writing",
+  "type": "module",
+  "license": "MIT",
+  "author": "Mingyu Ma",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "./start.sh",
+    "install:mac": "./install_mac_word.sh",
+    "check": "node --check server.mjs && node --check public/taskpane.js"
+  }
+}
