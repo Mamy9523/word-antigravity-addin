@@ -11,6 +11,7 @@
   "scripts": {
     "start": "./start.sh",
     "install:mac": "./install_mac_word.sh",
-    "check": "node --check server.mjs && node --check public/taskpane.js"
+    "check": "node --check server.mjs && node --check public/taskpane.js",
+    "build:release": "./scripts/build_release.sh"
   }
 }

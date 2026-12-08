@@ -3,7 +3,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
@@ -550,38 +550,83 @@ function extractDesktopContext(desktopConversationId) {
   return sections.join('\n\n');
 }
 
+const SYSTEM_PROMPT = [
+  '你正在作为 Microsoft Word 文档共创助手，帮助用户润色、修改或审阅文稿。请全程使用简体中文进行说明与沟通（原文为英文或双语学术术语时保持对应语言）。',
+  '输出规范：',
+  '1. 当需要给出可直接写回文档的改写/译文/扩写结果时，请严格使用 <revised>修改后的纯净文本</revised> 包裹最终文本，其中不要夹杂多余引号、序号或说明。',
+  '2. 请严格使用 <explanation>简明修改理由或核心建议</explanation> 包裹修改说明。',
+  '3. 如果用户的指令只是提问、逻辑挑刺或审阅意见（无需直接替换原文），可以省略 <revised> 标签，仅用 <explanation> 给出建议。',
+].join('\n');
+
 /**
- * 构造发送给 agy 的共创提示词（不包含任何本地日志输出）。
+ * 构造用户侧上下文与指令消息（不包含任何本地日志输出）。
  */
-function buildPrompt({ selectedText, instruction, fullContext, desktopContext, isFollowUp }) {
-  const parts = [
-    '你正在作为 Microsoft Word 文档共创助手，帮助用户润色、修改或审阅文稿。请全程使用简体中文进行说明与沟通（原文为英文或双语学术术语时保持对应语言）。',
-    '输出规范：',
-    '1. 当需要给出可直接写回文档的改写/译文/扩写结果时，请严格使用 <revised>修改后的纯净文本</revised> 包裹最终文本，其中不要夹杂多余引号、序号或说明。',
-    '2. 请严格使用 <explanation>简明修改理由或核心建议</explanation> 包裹修改说明。',
-    '3. 如果用户的指令只是提问、逻辑挑刺或审阅意见（无需直接替换原文），可以省略 <revised> 标签，仅用 <explanation> 给出建议。',
-  ];
+function buildUserMessage({ selectedText, instruction, fullContext, desktopContext, isFollowUp }) {
+  const parts = [];
 
   if (desktopContext && desktopContext.trim()) {
     parts.push(
-      '',
       '【引用的 Antigravity 桌面端工作区对话上下文（仅供背景参考，勿直接改写）】',
-      desktopContext.trim()
+      desktopContext.trim(),
+      ''
     );
   }
 
   if (fullContext && fullContext.trim()) {
-    parts.push('', '【文档参考上下文（仅供理解语境，勿整体改写）】', fullContext.trim());
+    parts.push('【文档参考上下文（仅供理解语境，勿整体改写）】', fullContext.trim(), '');
   }
 
   if (selectedText && selectedText.trim()) {
-    parts.push('', '【用户当前选中的目标文本】', selectedText.trim());
+    parts.push('【用户当前选中的目标文本】', selectedText.trim(), '');
   } else if (!isFollowUp) {
-    parts.push('', '【用户当前选中的目标文本】', '（当前未选中特定句子，请根据用户指令直接创作或作答）');
+    parts.push('【用户当前选中的目标文本】', '（当前未选中特定句子，请根据用户指令直接创作或作答）', '');
   }
 
-  parts.push('', '【用户本次修改/共创指令】', instruction.trim());
+  parts.push('【用户本次修改/共创指令】', instruction.trim());
   return parts.join('\n');
+}
+
+/**
+ * 构造发送给 agy 的完整共创提示词。
+ */
+function buildPrompt(params) {
+  return `${SYSTEM_PROMPT}\n\n${buildUserMessage(params)}`;
+}
+
+/**
+ * 检测本机是否已安装 agy CLI。
+ */
+function hasAgyCli() {
+  try {
+    return spawnSync('which', ['agy'], { stdio: 'ignore' }).status === 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 校验并规范化 OpenAI 兼容接口地址。
+ */
+function normalizeOpenAiUrl(rawBaseUrl) {
+  const raw = typeof rawBaseUrl === 'string' && rawBaseUrl.trim()
+    ? rawBaseUrl.trim()
+    : 'https://api.openai.com/v1';
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error('OpenAI Base URL 格式无效');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('OpenAI Base URL 必须以 http:// 或 https:// 开头');
+  }
+  const cleanPath = parsed.pathname.replace(/\/+$/, '');
+  if (!cleanPath.endsWith('/chat/completions')) {
+    parsed.pathname = `${cleanPath}/chat/completions`;
+  } else {
+    parsed.pathname = cleanPath;
+  }
+  return parsed.toString();
 }
 
 /**
@@ -612,15 +657,164 @@ function handleStatic(req, res, urlPath) {
 }
 
 /**
- * 处理 /api/chat SSE 流式请求，桥接本地 agy CLI。
+ * 处理 OpenAI 兼容接口流式对话请求（绝不打印或落盘 apiKey 与正文）。
+ */
+async function handleOpenAiChat(req, res, payload, desktopContext) {
+  const selectedText = typeof payload.selectedText === 'string' ? payload.selectedText : '';
+  const instruction = typeof payload.instruction === 'string' ? payload.instruction : '';
+  const fullContext = typeof payload.fullContext === 'string' ? payload.fullContext : '';
+  const cfg = payload.openaiConfig && typeof payload.openaiConfig === 'object' ? payload.openaiConfig : {};
+
+  let endpointUrl;
+  try {
+    endpointUrl = normalizeOpenAiUrl(cfg.baseUrl);
+  } catch (err) {
+    sendJson(res, 400, { error: err.message });
+    return;
+  }
+
+  const model = typeof cfg.model === 'string' && cfg.model.trim() ? cfg.model.trim() : 'gpt-4o-mini';
+  const apiKey = typeof cfg.apiKey === 'string' ? cfg.apiKey.trim() : '';
+
+  const safeHistory = [];
+  if (Array.isArray(payload.history)) {
+    for (const item of payload.history.slice(-16)) {
+      if (!item || typeof item !== 'object') continue;
+      if (item.role !== 'user' && item.role !== 'assistant') continue;
+      if (typeof item.content !== 'string' || !item.content.trim()) continue;
+      safeHistory.push({ role: item.role, content: item.content });
+    }
+  }
+
+  const userMessage = buildUserMessage({
+    selectedText,
+    instruction,
+    fullContext,
+    desktopContext,
+    isFollowUp: safeHistory.length > 0,
+  });
+
+  const messages = [
+    { role: 'system', content: SYSTEM_PROMPT },
+    ...safeHistory,
+    { role: 'user', content: userMessage },
+  ];
+
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-store, no-transform',
+    'Connection': 'keep-alive',
+  });
+
+  const abortController = new AbortController();
+  let clientClosed = false;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+      abortController.abort();
+    }
+  });
+
+  const startMs = Date.now();
+  const headers = { 'Content-Type': 'application/json' };
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+
+  try {
+    const upstream = await fetch(endpointUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model, messages, stream: true }),
+      signal: abortController.signal,
+    });
+
+    if (!upstream.ok || !upstream.body) {
+      let errMsg = `上游接口返回 HTTP ${upstream.status}`;
+      try {
+        const rawErr = (await upstream.text()).slice(0, 240).trim();
+        if (rawErr) {
+          try {
+            const parsed = JSON.parse(rawErr);
+            if (parsed?.error?.message) {
+              errMsg = `上游错误 (${upstream.status}): ${String(parsed.error.message).slice(0, 180)}`;
+            }
+          } catch {
+            errMsg = `上游错误 (${upstream.status}): ${rawErr.slice(0, 140)}`;
+          }
+        }
+      } catch {
+        // 忽略读取错误体失败
+      }
+      if (!clientClosed && !res.writableEnded) {
+        sendSse(res, 'error', { message: errMsg });
+        res.end();
+      }
+      return;
+    }
+
+    sendSse(res, 'init', { provider: 'openai' });
+
+    const reader = upstream.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let accumulated = '';
+    let finished = false;
+
+    while (!finished && !clientClosed) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      let nlIdx;
+      while ((nlIdx = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, nlIdx).replace(/\r$/, '').trim();
+        buffer = buffer.slice(nlIdx + 1);
+        if (!line || !line.startsWith('data:')) continue;
+        const dataStr = line.slice(5).trim();
+        if (dataStr === '[DONE]') {
+          finished = true;
+          break;
+        }
+        let chunk;
+        try {
+          chunk = JSON.parse(dataStr);
+        } catch {
+          continue;
+        }
+        const delta = chunk?.choices?.[0]?.delta?.content;
+        if (typeof delta === 'string' && delta.length > 0) {
+          accumulated += delta;
+          sendSse(res, 'delta', { text: delta });
+        }
+      }
+    }
+
+    if (!clientClosed && !res.writableEnded) {
+      sendSse(res, 'done', {
+        provider: 'openai',
+        response: accumulated,
+        durationSeconds: Number(((Date.now() - startMs) / 1000).toFixed(2)),
+      });
+      res.end();
+    }
+  } catch (err) {
+    if (!clientClosed && !res.writableEnded && err?.name !== 'AbortError') {
+      sendSse(res, 'error', { message: `请求 OpenAI 兼容接口失败: ${err.message}` });
+      res.end();
+    }
+  }
+}
+
+/**
+ * 处理 /api/chat SSE 流式请求，支持本地 agy CLI 与 OpenAI 兼容接口。
  */
 async function handleChat(req, res) {
   let payload;
   try {
     payload = await readJsonBody(req);
   } catch (err) {
-    res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ error: err.message }));
+    sendJson(res, 400, { error: err.message });
     return;
   }
 
@@ -629,21 +823,11 @@ async function handleChat(req, res) {
   const fullContext = typeof payload.fullContext === 'string' ? payload.fullContext : '';
   const rawEffort = typeof payload.effort === 'string' ? payload.effort : 'low';
   const safeEffort = ALLOWED_EFFORTS.has(rawEffort) ? rawEffort : 'low';
+  const provider = payload.provider === 'openai' ? 'openai' : 'agy';
 
   if (!instruction.trim()) {
-    res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ error: '请输入修改意见或指令' }));
+    sendJson(res, 400, { error: '请输入修改意见或指令' });
     return;
-  }
-
-  let safeConversationId = '';
-  if (typeof payload.conversationId === 'string' && payload.conversationId.trim()) {
-    const trimmedId = payload.conversationId.trim();
-    if (!ID_REGEX.test(trimmedId)) {
-      sendJson(res, 400, { error: '会话 ID 格式无效' });
-      return;
-    }
-    safeConversationId = trimmedId;
   }
 
   let desktopContext = '';
@@ -660,6 +844,21 @@ async function handleChat(req, res) {
       sendJson(res, 400, { error: err.message });
       return;
     }
+  }
+
+  if (provider === 'openai') {
+    await handleOpenAiChat(req, res, payload, desktopContext);
+    return;
+  }
+
+  let safeConversationId = '';
+  if (typeof payload.conversationId === 'string' && payload.conversationId.trim()) {
+    const trimmedId = payload.conversationId.trim();
+    if (!ID_REGEX.test(trimmedId)) {
+      sendJson(res, 400, { error: '会话 ID 格式无效' });
+      return;
+    }
+    safeConversationId = trimmedId;
   }
 
   let safeRefDir = '';
@@ -817,7 +1016,7 @@ function startServer() {
     const reqUrl = new URL(req.url || '/', `https://${HOST}:${PORT}`);
 
     if (req.method === 'GET' && reqUrl.pathname === '/api/health') {
-      sendJson(res, 200, { ok: true, certSource, port: PORT });
+      sendJson(res, 200, { ok: true, certSource, port: PORT, hasAgy: hasAgyCli() });
       return;
     }
 

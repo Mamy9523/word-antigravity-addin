@@ -1,28 +1,29 @@
 # Word-Antigravity 共创助手（macOS Microsoft Word 本地插件）
 
-一个轻量、免费、零第三方中转的 **macOS Microsoft Word（Office.js）本地插件**：在 Word 右侧任务窗格中直接调用你本机已登录的 **Antigravity CLI（`agy`）**，实现「划选句子 → 协同润色/挑刺 → 修订模式（Track Changes）或批注写回」的无缝写作体验。
+一个轻量、免费、零第三方中转的 **macOS Microsoft Word（Office.js）本地插件**：在 Word 右侧任务窗格中直接调用 **Antigravity CLI（`agy`）** 或任何 **OpenAI 兼容模型（OpenAI / DeepSeek / OpenRouter / 本地 Ollama 等）**，实现「划选句子 → 协同润色/挑刺 → 修订模式（Track Changes）或批注写回」的无缝写作体验。
 
 ---
 
 ## 核心特性
 
+* **双引擎支持（无需绑定单一工具）**：
+  * **Antigravity 模式**：直连本机 `agy` CLI，支持多轮对话续接、对话命名，以及**只读引用 Antigravity 桌面端工作区历史对话**（自动读取真实标题与 Markdown 产物）。
+  * **OpenAI 兼容模式**：**未安装 Antigravity 也可直接使用**。内置 OpenAI、DeepSeek、OpenRouter、本地 Ollama 一键预设，支持任意兼容 `/v1/chat/completions` 的接口与多轮对话。
 * **选区感知与上下文可控**：自动或手动读取 Word 中当前选中的句子；支持按需勾选「附带全文上下文」或挂载本地参考资料目录（默认全部关闭，保护未公开文稿）。
-* **多维快捷共创**：内置「学术润色」「精简压缩」「逻辑挑刺」「扩写充实」「中英互译」快捷按钮，支持思考深度切换（快捷 `low` / 均衡 `medium` / 深度 `high`）、多轮连续追问与随时停止生成。
-* **结构化输出与原生写回**：自动分离模型返回的 `<revised>`（纯净改写文本）与 `<explanation>`（修改理由），提供 4 种写回操作：
+* **多维快捷共创**：内置「学术润色」「精简压缩」「逻辑挑刺」「扩写充实」「中英互译」快捷按钮，支持思考深度切换与随时停止生成。
+* **结构化输出与 Word 原生写回**：自动分离模型返回的 `<revised>`（纯净改写文本）与 `<explanation>`（修改理由），提供 4 种写回操作：
   * **修订替换（推荐）**：自动切换 Word 原生修订模式（Track Changes）后替换选区，修改痕迹清晰可审阅、可一键接受或拒绝；
   * **插入批注**：保留原文不变，把修改建议直接挂在右侧批注栏；
   * **直接替换 / 复制**：干净替换（支持 `Cmd + Z` 撤销）或复制到剪贴板。
-* **Word 共创对话切换与命名**：顶部可直接切换最近 30 条 Word/CLI 历史共创会话，支持自定义命名（保存在本地 `session_labels.json`）。
-* **只读引用 Antigravity 桌面端工作区对话**：可直接下拉选择你在 Antigravity 桌面端工作区聊过的历史对话（自动读取桌面端真实标题与 Markdown 产物），将先前讨论的论文思路、审稿意见或大纲直接带入 Word 逐句改写，无需手动复制粘贴。
 
 ---
 
 ## 隐私与安全设计
 
 * **仅监听本机回环地址**：HTTPS 服务严格绑定 `127.0.0.1:38443`，局域网和公网均无法访问。
-* **零第三方中转与零额外 Key**：直接调用本机已登录的 `agy` CLI，不接入任何第三方开源或商业代理服务器。
-* **默认最小传输**：默认仅发送选中的那一句话，「附带全文上下文」与「引用桌面端对话」均默认关闭。
-* **默认沙盒隔离**：未手动指定参考目录时，`agy` 子进程默认在空目录 `sandbox_cwd/` 中运行，不传入 `--add-dir`，不开启写入或命令执行权限。
+* **零第三方中转**：直连本机 `agy` 或你自己在浏览器里填写的 API 端点，不经过任何第三方插件平台。
+* **密钥仅存浏览器本地**：OpenAI 兼容模式下的 `API Key` 只保存在当前 Word 加载项页面的 `localStorage` 中，绝不写入服务端文件或日志文件。
+* **默认最小传输与沙盒隔离**：默认仅发送选中的那一句话，「附带全文上下文」与「引用桌面端对话」均默认关闭；`agy` 默认在空目录 `sandbox_cwd/` 中运行。
 * **手稿零日志落盘**：`server.mjs` 不在控制台打印、也不向本地日志文件写入任何手稿正文、对话标题或模型回复。
 
 ---
@@ -31,20 +32,31 @@
 
 * **操作系统**：macOS
 * **Microsoft Word**：Word for Mac（推荐 Microsoft 365 订阅版或 Word 2021 及以上，以获得完整的修订模式与批注 API 支持）
-* **Node.js**：`v22.5.0` 及以上（内置 `node:sqlite`，项目零第三方 npm 运行时依赖）
-* **Antigravity CLI**：本机已安装并完成登录的 `agy` 命令
+* **Node.js**：`v22.5.0` 及以上（项目零第三方 npm 运行时依赖）
+* **AI 后端（二选一即可）**：
+  * 已安装并登录的本机 `agy`（Antigravity CLI）；或
+  * 任意 OpenAI 兼容 API Key（OpenAI / DeepSeek / OpenRouter 等）或本地运行的 **Ollama**
 
 ---
 
 ## 安装与侧载（仅需一次）
 
-### 1. 克隆仓库
+### 方式一：直接下载 Release 压缩包（推荐）
+前往 [GitHub Releases](https://github.com/Mamy9523/word-antigravity-addin/releases) 下载最新的 `word-antigravity-addin-v*-macos.zip` 并解压，在终端进入解压目录：
 ```bash
-git clone https://github.com/<your-username>/word-antigravity-addin.git
+cd word-antigravity-addin
+chmod +x install_mac_word.sh start.sh
+```
+
+### 方式二：通过 Git 克隆仓库
+```bash
+git clone https://github.com/Mamy9523/word-antigravity-addin.git
 cd word-antigravity-addin
 ```
 
-### 2. 安装本机受信任 HTTPS 证书并侧载到 Word
+---
+
+### 安装本机受信任 HTTPS 证书并侧载到 Word
 Mac 版 Word 强制要求本地插件走受信任的 HTTPS 连接。运行安装脚本：
 ```bash
 ./install_mac_word.sh
@@ -59,14 +71,14 @@ Mac 版 Word 强制要求本地插件走受信任的 HTTPS 连接。运行安装
 > cp manifest.xml ~/Library/Containers/com.microsoft.Word/Data/Documents/wef/antigravity-word-addin.xml
 > ```
 
-### 3. 首次在 Word 中激活插件
+### 首次在 Word 中激活插件
 1. 按 `Cmd + Q` **完全退出并重新打开 Microsoft Word**，新建或打开任意 `.docx` 文档；
 2. 在顶部菜单栏点击 **「插入」→「加载项」→「我的加载项」**（或点击「开始」选项卡右侧的加载项图标），在列表中找到 **「Antigravity 共创助手」** 点击加载；
 3. 激活后，Word 顶部 **「开始」** 选项卡最右侧会出现 **「Antigravity 共创」** 按钮。
 
 ---
 
-## 日常使用
+## 日常使用与 OpenAI 兼容配置
 
 1. 启动本地桥接服务（使用期间保持终端窗口运行）：
    ```bash
@@ -74,7 +86,10 @@ Mac 版 Word 强制要求本地插件走受信任的 HTTPS 连接。运行安装
    # 或使用 npm start
    ```
 2. 在 Word 顶部 **「开始」** 选项卡点击 **「Antigravity 共创」** 打开右侧边栏；
-3. 按需要选择「共创对话」或「桌面背景」，在正文中选中一句话，点击快捷按钮或输入修改要求即可。
+3. **选择引擎**：
+   * 若本机已装 `agy`，默认可使用 **Antigravity** 模式（也可随时切换到 **OpenAI 兼容**）；
+   * 若本机未装 `agy`，侧边栏会自动切到 **OpenAI 兼容** 模式，可点击 **OpenAI / DeepSeek / OpenRouter / Ollama** 一键填入默认端点，再输入你的 `API Key`（Ollama 本地模型可留空）和 `Model` 名称即可。
+4. 在正文中选中一句话，点击快捷按钮或输入修改要求，随后点击 **「修订替换」** 或 **「插入批注」**。
 
 ---
 
@@ -82,13 +97,15 @@ Mac 版 Word 强制要求本地插件走受信任的 HTTPS 连接。运行安装
 
 ```text
 word-antigravity-addin/
-├── server.mjs             # 单进程 Node.js HTTPS 服务与 agy SSE 流式桥接
+├── server.mjs             # 单进程 Node.js HTTPS 服务（agy CLI + OpenAI 兼容双引擎）
 ├── manifest.xml           # Microsoft Word (Office.js) 插件清单
 ├── public/
 │   ├── taskpane.html      # Word 右侧任务窗格界面
 │   ├── taskpane.css       # 窄栏适配样式
 │   ├── taskpane.js        # Office.js 选区读取、SSE 接收与修订/批注写回逻辑
 │   └── assets/            # 插件图标 (32 / 64 / 80 px)
+├── scripts/
+│   └── build_release.sh   # 打包干净的 GitHub Release 压缩包与发布说明
 ├── sandbox_cwd/           # agy 默认空沙盒工作目录
 ├── install_mac_word.sh    # 本机开发证书安装与 Word 侧载脚本
 ├── start.sh               # 本地服务一键启动脚本

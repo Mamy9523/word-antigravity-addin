@@ -1,17 +1,28 @@
 (() => {
   const statusDot = document.getElementById('statusDot');
   const statusText = document.getElementById('statusText');
+  const providerSelect = document.getElementById('providerSelect');
   const effortSelect = document.getElementById('effortSelect');
   const newChatBtn = document.getElementById('newChatBtn');
   const browserNotice = document.getElementById('browserNotice');
 
+  const openaiConfigCard = document.getElementById('openaiConfigCard');
+  const presetBtns = Array.from(document.querySelectorAll('.preset-btn'));
+  const openaiBaseUrlInput = document.getElementById('openaiBaseUrlInput');
+  const openaiApiKeyInput = document.getElementById('openaiApiKeyInput');
+  const openaiModelInput = document.getElementById('openaiModelInput');
+
+  const contextCard = document.getElementById('contextCard');
+  const wordConvRow = document.getElementById('wordConvRow');
   const wordConvSelect = document.getElementById('wordConvSelect');
   const renameConvBtn = document.getElementById('renameConvBtn');
   const refreshConvsBtn = document.getElementById('refreshConvsBtn');
+  const desktopConvRow = document.getElementById('desktopConvRow');
   const desktopConvSelect = document.getElementById('desktopConvSelect');
   const desktopSyncRow = document.getElementById('desktopSyncRow');
   const desktopSyncStatus = document.getElementById('desktopSyncStatus');
   const resyncDesktopBtn = document.getElementById('resyncDesktopBtn');
+  const advancedPanel = document.getElementById('advancedPanel');
 
   const selectionTextEl = document.getElementById('selectionText');
   const selectionCountEl = document.getElementById('selectionCount');
@@ -41,15 +52,74 @@
   const copyExplanationBtn = document.getElementById('copyExplanationBtn');
   const toastEl = document.getElementById('toast');
 
+  const LS_PROVIDER_KEY = 'word_agy_provider';
+  const LS_OPENAI_CFG_KEY = 'word_agy_openai_config';
+  const OPENAI_PRESETS = {
+    openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+    deepseek: { baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+    openrouter: { baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini' },
+    ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:14b' },
+  };
+
   let isWordHost = false;
+  let hasAgyOnHost = true;
+  let currentProvider = localStorage.getItem(LS_PROVIDER_KEY) === 'openai' ? 'openai' : 'agy';
   let conversationId = '';
   let selectedDesktopConvId = '';
   let injectedDesktopConvId = '';
   let wordConversations = [];
+  let desktopConversationsCount = 0;
+  let openaiHistory = [];
   let currentAbortController = null;
   let lastRevisedText = '';
   let lastExplanationText = '';
   let toastTimer = null;
+
+  function loadOpenAiConfig() {
+    try {
+      const raw = localStorage.getItem(LS_OPENAI_CFG_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      openaiBaseUrlInput.value = parsed.baseUrl || OPENAI_PRESETS.openai.baseUrl;
+      openaiApiKeyInput.value = parsed.apiKey || '';
+      openaiModelInput.value = parsed.model || OPENAI_PRESETS.openai.model;
+    } catch {
+      openaiBaseUrlInput.value = OPENAI_PRESETS.openai.baseUrl;
+      openaiApiKeyInput.value = '';
+      openaiModelInput.value = OPENAI_PRESETS.openai.model;
+    }
+  }
+
+  function saveOpenAiConfig() {
+    try {
+      localStorage.setItem(
+        LS_OPENAI_CFG_KEY,
+        JSON.stringify({
+          baseUrl: openaiBaseUrlInput.value.trim(),
+          apiKey: openaiApiKeyInput.value.trim(),
+          model: openaiModelInput.value.trim(),
+        })
+      );
+    } catch {
+      // 忽略浏览器存储异常
+    }
+  }
+
+  function applyProviderUi() {
+    const isOpenAi = currentProvider === 'openai';
+    providerSelect.value = currentProvider;
+    openaiConfigCard.classList.toggle('hidden', !isOpenAi);
+    effortSelect.classList.toggle('hidden', isOpenAi);
+    wordConvRow.classList.toggle('hidden', isOpenAi);
+    advancedPanel.classList.toggle('hidden', isOpenAi);
+
+    const showDesktopRow = desktopConversationsCount > 0;
+    desktopConvRow.classList.toggle('hidden', !showDesktopRow);
+    const showContextCard = !isOpenAi || showDesktopRow;
+    contextCard.classList.toggle('hidden', !showContextCard);
+
+    updateDesktopSyncUi();
+    updateSessionBadge();
+  }
 
   function showToast(message, isError = false) {
     toastEl.textContent = message;
@@ -67,6 +137,13 @@
   }
 
   function updateSessionBadge() {
+    if (currentProvider === 'openai') {
+      const turns = Math.floor(openaiHistory.length / 2);
+      sessionBadge.textContent = turns > 0
+        ? `OpenAI 模式 · 已续接 ${turns} 轮`
+        : 'OpenAI 模式 · 新会话';
+      return;
+    }
     if (!conversationId) {
       sessionBadge.textContent = '新会话';
       return;
@@ -78,7 +155,7 @@
   }
 
   function updateDesktopSyncUi() {
-    if (!selectedDesktopConvId) {
+    if (!selectedDesktopConvId || desktopConversationsCount === 0) {
       desktopSyncRow.classList.add('hidden');
       return;
     }
@@ -127,6 +204,7 @@
       if (desktopResp.ok) {
         const desktopData = await desktopResp.json();
         const items = Array.isArray(desktopData.items) ? desktopData.items : [];
+        desktopConversationsCount = items.length;
         const prevVal = selectedDesktopConvId;
         desktopConvSelect.innerHTML = '';
         const noneOpt = document.createElement('option');
@@ -145,7 +223,7 @@
         }
         desktopConvSelect.value = matchedDesktop ? prevVal : '';
         selectedDesktopConvId = desktopConvSelect.value;
-        updateDesktopSyncUi();
+        applyProviderUi();
       }
     } catch {
       // 忽略刷新异常，健康检查会提示服务状态
@@ -158,8 +236,15 @@
       if (!resp.ok) throw new Error('status');
       const data = await resp.json();
       if (data.ok) {
+        hasAgyOnHost = data.hasAgy !== false;
+        if (!hasAgyOnHost && !localStorage.getItem(LS_PROVIDER_KEY) && currentProvider !== 'openai') {
+          currentProvider = 'openai';
+          applyProviderUi();
+        }
         statusDot.className = 'status-dot online';
-        statusText.textContent = 'Antigravity 已连接';
+        statusText.textContent = currentProvider === 'openai'
+          ? 'OpenAI 模式就绪'
+          : (hasAgyOnHost ? 'Antigravity 已连接' : '本地服务已连接');
         return;
       }
       throw new Error('not ok');
@@ -326,22 +411,38 @@
       selectedDesktopConvId && selectedDesktopConvId !== injectedDesktopConvId
     );
 
+    const openaiConfig = {
+      baseUrl: openaiBaseUrlInput.value.trim(),
+      apiKey: openaiApiKeyInput.value.trim(),
+      model: openaiModelInput.value.trim(),
+    };
+
+    if (currentProvider === 'openai') {
+      saveOpenAiConfig();
+    }
+
     const bodyPayload = {
+      provider: currentProvider,
       selectedText,
       instruction,
       fullContext,
-      conversationId,
+      conversationId: currentProvider === 'agy' ? conversationId : '',
       desktopConversationId: shouldAttachDesktop ? selectedDesktopConvId : '',
       attachDesktopContext: shouldAttachDesktop,
       effort: effortSelect.value,
-      referenceDir: refDirInput.value.trim(),
+      referenceDir: currentProvider === 'agy' ? refDirInput.value.trim() : '',
+      openaiConfig: currentProvider === 'openai' ? openaiConfig : undefined,
+      history: currentProvider === 'openai' ? openaiHistory.slice(-12) : undefined,
     };
 
     currentAbortController = new AbortController();
     setBusy(true);
     lastRevisedText = '';
     lastExplanationText = '';
-    renderOutput('正在调用 Antigravity…', false);
+    renderOutput(
+      currentProvider === 'openai' ? '正在调用 OpenAI 兼容模型…' : '正在调用 Antigravity…',
+      false
+    );
 
     let accumulated = '';
     try {
@@ -401,7 +502,7 @@
               accumulated += parsed.text;
               renderOutput(accumulated, false);
             } else if (currentEvent === 'done') {
-              if (parsed.conversationId) {
+              if (currentProvider === 'agy' && parsed.conversationId) {
                 const wasNew = !conversationId;
                 conversationId = parsed.conversationId;
                 updateSessionBadge();
@@ -414,6 +515,17 @@
                 updateDesktopSyncUi();
               }
               const finalText = parsed.response ? parsed.response : accumulated;
+              if (currentProvider === 'openai' && finalText) {
+                const userTurn = selectedText.trim()
+                  ? `选区文本:\n${selectedText.trim()}\n\n指令:\n${instruction}`
+                  : instruction;
+                openaiHistory.push({ role: 'user', content: userTurn });
+                openaiHistory.push({ role: 'assistant', content: finalText });
+                if (openaiHistory.length > 12) {
+                  openaiHistory = openaiHistory.slice(-12);
+                }
+                updateSessionBadge();
+              }
               renderOutput(finalText, true);
             } else if (currentEvent === 'error') {
               throw new Error(parsed.message || '生成过程中发生错误');
@@ -532,8 +644,39 @@
   selectionTextEl.addEventListener('input', updateSelectionCount);
   readSelectionBtn.addEventListener('click', () => readSelectionFromWord(false));
 
+  providerSelect.addEventListener('change', () => {
+    currentProvider = providerSelect.value === 'openai' ? 'openai' : 'agy';
+    try {
+      localStorage.setItem(LS_PROVIDER_KEY, currentProvider);
+    } catch {
+      // ignore
+    }
+    openaiHistory = [];
+    injectedDesktopConvId = '';
+    applyProviderUi();
+    checkHealth();
+    showToast(currentProvider === 'openai' ? '已切换到 OpenAI 兼容模式' : '已切换到 Antigravity 模式');
+  });
+
+  presetBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.getAttribute('data-preset');
+      const preset = OPENAI_PRESETS[key];
+      if (!preset) return;
+      openaiBaseUrlInput.value = preset.baseUrl;
+      openaiModelInput.value = preset.model;
+      saveOpenAiConfig();
+      showToast(`已填入 ${btn.textContent} 默认配置`);
+    });
+  });
+
+  [openaiBaseUrlInput, openaiApiKeyInput, openaiModelInput].forEach((el) => {
+    el.addEventListener('change', saveOpenAiConfig);
+  });
+
   newChatBtn.addEventListener('click', () => {
     conversationId = '';
+    openaiHistory = [];
     injectedDesktopConvId = '';
     wordConvSelect.value = '';
     updateSessionBadge();
@@ -617,7 +760,9 @@
   copyRevisedBtn.addEventListener('click', () => copyText(lastRevisedText));
   copyExplanationBtn.addEventListener('click', () => copyText(lastExplanationText));
 
-  // 初始化 Office.js 与健康检查
+  // 初始化配置、Office.js 与健康检查
+  loadOpenAiConfig();
+  applyProviderUi();
   checkHealth();
   loadConversations();
   setInterval(checkHealth, 15000);

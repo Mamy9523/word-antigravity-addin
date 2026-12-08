@@ -16,6 +16,10 @@
         <span id="statusText" class="status-text">连接中…</span>
       </div>
       <div class="topbar-actions">
+        <select id="providerSelect" class="select-sm" title="选择 AI 引擎">
+          <option value="agy">Antigravity</option>
+          <option value="openai">OpenAI 兼容</option>
+        </select>
         <select id="effortSelect" class="select-sm" title="思考深度">
           <option value="low" selected>快捷</option>
           <option value="medium">均衡</option>
@@ -30,9 +34,34 @@
       当前为浏览器预览模式：可手动编辑下方“选中文本”测试对话，在 Word 中打开时将自动读取文档选区并写回。
     </div>
 
+    <!-- OpenAI 兼容配置面板 -->
+    <section id="openaiConfigCard" class="card openai-card hidden">
+      <div class="card-header">
+        <span class="card-title">OpenAI 兼容配置</span>
+        <div class="preset-row">
+          <button class="preset-btn" type="button" data-preset="openai">OpenAI</button>
+          <button class="preset-btn" type="button" data-preset="deepseek">DeepSeek</button>
+          <button class="preset-btn" type="button" data-preset="openrouter">OpenRouter</button>
+          <button class="preset-btn" type="button" data-preset="ollama">Ollama</button>
+        </div>
+      </div>
+      <div class="field-group">
+        <label for="openaiBaseUrlInput" class="field-label">Base URL</label>
+        <input id="openaiBaseUrlInput" class="input-text" type="text" placeholder="https://api.openai.com/v1" />
+      </div>
+      <div class="field-group">
+        <label for="openaiApiKeyInput" class="field-label">API Key（仅存于本机浏览器，Ollama 可留空）</label>
+        <input id="openaiApiKeyInput" class="input-text" type="password" placeholder="sk-...（本地模型可留空）" />
+      </div>
+      <div class="field-group">
+        <label for="openaiModelInput" class="field-label">Model</label>
+        <input id="openaiModelInput" class="input-text" type="text" placeholder="gpt-4o-mini" />
+      </div>
+    </section>
+
     <!-- 对话续接与桌面端工作区背景引用 -->
-    <section class="card context-card">
-      <div class="conv-row">
+    <section id="contextCard" class="card context-card">
+      <div id="wordConvRow" class="conv-row">
         <label class="conv-label" for="wordConvSelect">共创对话</label>
         <select id="wordConvSelect" class="select-flex" title="选择或切换历史 Word 共创对话">
           <option value="">+ 新建共创对话</option>
@@ -40,7 +69,7 @@
         <button id="renameConvBtn" class="btn-secondary btn-xs" type="button" title="给当前对话命名">命名</button>
         <button id="refreshConvsBtn" class="btn-ghost btn-xs" type="button" title="刷新对话列表">刷新</button>
       </div>
-      <div class="conv-row">
+      <div id="desktopConvRow" class="conv-row">
         <label class="conv-label" for="desktopConvSelect">桌面背景</label>
         <select id="desktopConvSelect" class="select-flex" title="只读引用 Antigravity 桌面端工作区对话作为背景">
           <option value="">不引用（仅当前选区）</option>
@@ -73,7 +102,7 @@
     </section>
 
     <!-- 折叠高级选项 -->
-    <details class="advanced-panel">
+    <details id="advancedPanel" class="advanced-panel">
       <summary>高级设置（本地参考资料目录）</summary>
       <div class="advanced-body">
         <label for="refDirInput" class="field-label">本地参考资料目录（默认不挂载，仅需要时填写绝对路径）</label>

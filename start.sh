@@ -5,8 +5,9 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
 if ! command -v agy >/dev/null 2>&1; then
-  echo "❌ 未检测到 agy 命令，请先确认 Antigravity CLI 已正确安装并加入 PATH。"
-  exit 1
+  echo "ℹ️  未检测到 agy CLI，将以 OpenAI 兼容模式运行（支持 OpenAI / DeepSeek / OpenRouter / Ollama 等）。"
+else
+  echo "✅ 检测到 Antigravity CLI (agy)，支持双引擎切换。"
 fi
 
 if ! command -v node >/dev/null 2>&1; then
